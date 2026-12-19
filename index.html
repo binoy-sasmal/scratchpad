@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pad</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; font: 16px/1.5 ui-monospace, Consolas, monospace; }
+  textarea { flex: 1; border: 0; outline: 0; resize: none; padding: 1rem; font: inherit; }
+  #status { padding: .25rem 1rem; font-size: .75rem; opacity: .7; }
+</style>
+<textarea id="text" aria-label="Scratchpad" maxlength="100000" autofocus></textarea>
+<div id="status" role="status"></div>
+<script src="pad.js"></script>
+<script>
+const DB = ''; // Firebase Realtime Database URL, no trailing slash
+
+const name = padName(location.hash);
+const url = `${DB}/pads/${encodeURIComponent(name)}.json`;
+const key = 'pad:' + name;
+const box = document.getElementById('text');
+const status = document.getElementById('status');
+let base = '';      // server text last seen
+let sent = null;    // text of a save whose response we have not had
+let timer, running = false, again = false;
+
+document.title = name + ' · pad';
+try {
+  const draft = JSON.parse(localStorage.getItem(key));
+  if (draft) ({ base, sent, text: box.value } = draft);
+} catch {}
+
+function keep() {
+  try {
+    if (!box.value && !base) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify({ base, sent, text: box.value }));
+  } catch {}
+}
+
+function receive(server) {
+  if (server === sent) base = server; // the save landed but its response was lost
+  sent = null;
+  const next = merge(base, box.value, server);
+  base = server;
+  if (next !== box.value) {
+    const { selectionStart, selectionEnd, scrollTop } = box;
+    box.value = next;
+    box.setSelectionRange(selectionStart, selectionEnd);
+    box.scrollTop = scrollTop;
+  }
+  keep();
+}
+
+async function request(options) {
+  const response = await fetch(url, { cache: 'no-store', ...options });
+  if (!response.ok) throw new Error(response.status);
+  return response.json();
+}
+
+async function syncOnce() {
+  receive(await request() ?? '');
+  const text = box.value;
+  if (text !== base) {
+    status.textContent = 'saving…';
+    sent = text;
+    keep();
+    await request({ method: 'PUT', body: JSON.stringify(text || null) }); // null deletes the pad
+    base = text;
+    sent = null;
+    keep();
+  }
+  status.textContent = box.value === base ? 'saved' : 'unsaved';
+}
+
+// Loading, saving and remote changes all go through here, one at a time.
+async function sync() {
+  clearTimeout(timer);
+  if (!DB) return void (status.textContent = 'no database yet, kept on this device only');
+  if (running) return void (again = true);
+  running = true;
+  do {
+    again = false;
+    try {
+      await syncOnce();
+    } catch {
+      status.textContent = 'not synced, kept on this device';
+      later(10000);
+    }
+  } while (again);
+  running = false;
+}
+
+function later(ms) {
+  clearTimeout(timer);
+  timer = setTimeout(sync, ms);
+}
+
+box.addEventListener('input', () => {
+  keep();
+  status.textContent = 'unsaved';
+  later(1000);
+});
+document.addEventListener('visibilitychange', sync);
+addEventListener('online', sync);
+addEventListener('hashchange', () => location.reload());
+if (DB) new EventSource(url).addEventListener('put', sync);
+sync();
+</script>
