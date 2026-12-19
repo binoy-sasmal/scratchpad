@@ -14,7 +14,7 @@
 <div id="status" role="status"></div>
 <script src="pad.js"></script>
 <script>
-const DB = ''; // Firebase Realtime Database URL, no trailing slash
+const DB = 'https://notebook-app-3c052-default-rtdb.europe-west1.firebasedatabase.app'; // Firebase Realtime Database URL, no trailing slash
 
 const name = padName(location.hash);
 const url = `${DB}/pads/${encodeURIComponent(name)}.json`;
